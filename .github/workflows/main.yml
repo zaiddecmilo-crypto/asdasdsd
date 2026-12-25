@@ -1,0 +1,40 @@
+name: compilar
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  jar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buscar el mod (zip o carpeta) y usar la version mas nueva
+        run: |
+          mkdir -p /tmp/z
+          find . -name "*.zip" -not -path "./.git/*" -print0 | while IFS= read -r -d '' z; do
+            d=$(mktemp -d /tmp/z/XXXX); unzip -q -o "$z" -d "$d" || true
+          done
+          mejor=$(find . /tmp/z -name build.gradle -not -path "./.git/*" -print0 | xargs -0 -r grep -H -m1 "^version" | sed -E "s/^(.*):version *= *'([^']*)'.*/\2|\1/" | sort -V | tail -1)
+          [ -n "$mejor" ] || { echo "::error::No encontre el mod. Sube pueblo-maldito.zip al repositorio."; exit 1; }
+          echo "Compilando la version ${mejor%%|*}"
+          cp -r "$(dirname "${mejor#*|}")" /tmp/mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+      - name: Compilar
+        working-directory: /tmp/mod
+        run: |
+          set -o pipefail
+          gradle build --no-daemon --stacktrace 2>&1 | tee /tmp/salida.txt
+      - name: Errores para copiar
+        if: failure()
+        run: |
+          { echo '### Copia esto y pasaselo a Claude'; echo '```'; grep -A3 -E "error:|What went wrong" /tmp/salida.txt | head -150; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pueblo-maldito
+          path: /tmp/mod/build/libs/*.jar
+          if-no-files-found: error
